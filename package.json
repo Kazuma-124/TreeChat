@@ -1,14 +1,13 @@
 {
-  "name": "tree-chat-client",
+  "name": "tree-chat",
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "main": "electron/main.js",
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently -k -n vite,electron \"vite\" \"wait-on tcp:5173 && electron .\"",
     "build": "vite build",
-    "preview": "vite preview",
-    "stop": "node scripts/stop-dev.js",
-    "dev:all": "concurrently \"npm:dev\" \"npm:dev --prefix server\""
+    "dist": "npm run build && electron-builder --config electron-builder.yml"
   },
   "dependencies": {
     "highlight.js": "^11.12.0",
@@ -23,7 +22,10 @@
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
     "concurrently": "^10.0.4",
+    "electron": "^44.2.0",
+    "electron-builder": "^26.15.3",
     "typescript": "^5.5.3",
-    "vite": "^5.3.4"
+    "vite": "^5.3.4",
+    "wait-on": "^9.1.0"
   }
 }

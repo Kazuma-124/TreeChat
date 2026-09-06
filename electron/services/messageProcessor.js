@@ -1,19 +1,20 @@
 import { randomUUID } from 'crypto';
-import db from '../db.js';
+import { getDb } from '../db.js';
 import { getAncestorChain } from './treeTraversal.js';
 import { retrieveContext } from './contextRetriever.js';
 import { buildContext } from './contextBuilder.js';
-import { generateAnswer, generateAnswerStream, generateResourceMetas } from './chatGenerator.js';
+import { generateAnswerStream, generateResourceMetas } from './chatGenerator.js';
 import { resolvePairedConfig } from './moduleService.js';
+import { logUsage, aggregateUsage } from './usageLogger.js';
 
 // 发送消息的统一核心：建节点(pending) → 检索 → 组装 → 生成(可流式) → 元数据 → 落库。
 // onStart: 节点建好后回调 {id}（流式场景用于前端占位）
 // onToken: 每个 token 块回调（流式场景）
 // 返回最终完整节点对象。
-export async function processMessage({ treeId, parentId, userMessage, model, isVolatile, contextElementIds, resources, onStart, onToken, userId }) {
+export async function processMessage({ treeId, parentId, userMessage, model, isVolatile, contextElementIds, resources, onStart, onToken }) {
+  const db = getDb();
   const tree = db.prepare('SELECT * FROM conversation_trees WHERE id = ?').get(treeId);
   if (!tree) throw new Error('tree not found');
-  if (tree.user_id !== userId) throw new Error('无权访问该对话树');
   if (!userMessage) throw new Error('userMessage required');
 
   let depth = 0;
@@ -30,6 +31,17 @@ export async function processMessage({ treeId, parentId, userMessage, model, isV
   const now = Date.now();
   const usedModel = model || 'gpt-4o-mini';
   const treeNodes = db.prepare('SELECT * FROM context_elements WHERE tree_id = ?').all(treeId);
+
+  // 用量计量：记录本次提问触发的每次模型调用（资源简介 / 检索 / 生成），并汇总到响应。
+  const usageEntries = [];
+  const recordUsage = (callType, modelUsed, usage, latencyMs) => {
+    if (!usage) return; // MOCK 或调用失败时无 usage,不落库
+    logUsage({ nodeId: id, treeId, callType, model: modelUsed, usage, latencyMs });
+    usageEntries.push({ usage });
+  };
+
+  // 探索模式（volatile）节点及其整棵子树不进跨分支检索候选：临时分叉不影响主路径。
+  const volatileIds = collectVolatileSubtree(treeNodes);
 
   // 直接上下文 = 父节点的直接路径（context_trace.direct，已递归含更上层路径节点）+ 父节点自身。
   // 仅含路径节点，不含父节点用过的跨分支节点；全部本地从 DB 获得，不调 API。
@@ -56,11 +68,11 @@ export async function processMessage({ treeId, parentId, userMessage, model, isV
   db.prepare(
     `INSERT INTO context_elements
       (id, tree_id, parent_id, sibling_index, depth, user_message, ai_message,
-       model, model_config, status, resources, has_resource, is_volatile, user_id, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,NULL,?,?, 'pending', ?, ?, ?, ?, ?, ?)`
+       model, model_config, status, resources, has_resource, is_volatile, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,NULL,?,?, 'pending', ?, ?, ?, ?, ?)`
   ).run(
     id, treeId, parentId ?? null, siblingIndex, depth, userMessage, usedModel, '{}',
-    isVolatile ? 1 : 0, JSON.stringify(resources || []), (resources && resources.length) ? 1 : 0, tree.user_id, now, now
+    JSON.stringify(resources || []), (resources && resources.length) ? 1 : 0, isVolatile ? 1 : 0, now, now
   );
   if (onStart) onStart({ id, treeId, parentId, userMessage });
 
@@ -68,11 +80,17 @@ export async function processMessage({ treeId, parentId, userMessage, model, isV
   // 图片优先走视觉/模块模型（主配置声明并启用的 role=vision），文本/代码走主模型。
   const visionConfig = resolvePairedConfig('vision');
   let metas = [];
+  let metaUsage = null;
+  let metaLatency = 0;
   try {
-    metas = await generateResourceMetas(resources || [], model, visionConfig, userId);
+    const mr = await generateResourceMetas(resources || [], model, visionConfig);
+    metas = mr.metas;
+    metaUsage = mr.usage;
+    metaLatency = mr.latencyMs || 0;
   } catch (e) {
     console.error('generateResourceMetas failed:', e.message);
   }
+  recordUsage('resource_meta', model, metaUsage, metaLatency);
   const enriched = (resources || []).map((r, i) => ({
     ...r,
     description: metas[i]?.description || '',
@@ -105,7 +123,9 @@ export async function processMessage({ treeId, parentId, userMessage, model, isV
     // 阶段一：跨分支检索 + 上下文编排（best-effort）。
     // 祖先路径元数据单独呈现，跨分支候选剔除祖先；enriched 已含资源简介供决策。
     const ancestorMeta = ancestorChain.map(toMetaEntry);
-    const metadataIndex = treeNodes.filter((n) => !ancestorSet.has(n.id)).map(toMetaEntry);
+    const metadataIndex = treeNodes
+      .filter((n) => !ancestorSet.has(n.id) && !volatileIds.has(n.id))
+      .map(toMetaEntry);
     let ret = {
       context_intent: 'normal',
       selectedIds: [],
@@ -115,13 +135,15 @@ export async function processMessage({ treeId, parentId, userMessage, model, isV
     };
     try {
       ret = await retrieveContext({ userMessage, ancestorMeta, metadataIndex, resources: enriched });
+      recordUsage('retrieve', ret.model || usedModel, ret.usage, ret.latencyMs);
     } catch (e) {
       console.error('retrieveContext failed, fallback to ancestors only:', e.message);
     }
     const crossNodes = ret.selectedIds
       .map((cid) => treeNodes.find((n) => n.id === cid))
       .filter(Boolean)
-      .filter((n) => !ancestorSet.has(n.id)); // 本地与直接上下文合并时去重
+      .filter((n) => !ancestorSet.has(n.id)) // 本地与直接上下文合并时去重
+      .filter((n) => !volatileIds.has(n.id)); // 探索子树不进入跨分支召回
     const built = buildContext({ ancestorChain, crossNodes, plan: ret, budget: 6000 });
     direct = built.direct;
     cross = built.cross;
@@ -132,26 +154,15 @@ export async function processMessage({ treeId, parentId, userMessage, model, isV
   // 当前轮资源按编排计划（plan.resourcePlan）决定纳入方式（omit/desc/raw）。
   let result = { answer: '', summary: '', tags: [] };
   try {
-    if (onToken) {
-      result = await generateAnswerStream({
-        contextGroups: { direct, cross },
-        userMessage,
-        model: model,
-        resources: enriched,
-        resourcePlan: plan.resourcePlan,
-        onToken,
-        userId,
-      });
-    } else {
-      result = await generateAnswer({
-        contextGroups: { direct, cross },
-        userMessage,
-        model: model,
-        resources: enriched,
-        resourcePlan: plan.resourcePlan,
-        userId,
-      });
-    }
+    result = await generateAnswerStream({
+      contextGroups: { direct, cross },
+      userMessage,
+      model: model,
+      resources: enriched,
+      resourcePlan: plan.resourcePlan,
+      onToken,
+    });
+    recordUsage('generate', result.model || usedModel, result.usage, result.latencyMs);
   } catch (e) {
     db.prepare("UPDATE context_elements SET status = 'error', updated_at = ? WHERE id = ?").run(now, id);
     throw e;
@@ -196,7 +207,29 @@ export async function processMessage({ treeId, parentId, userMessage, model, isV
       .run(userMessage.slice(0, 60), id, treeId);
   }
 
-  return db.prepare('SELECT * FROM context_elements WHERE id = ?').get(id);
+  const node = db.prepare('SELECT * FROM context_elements WHERE id = ?').get(id);
+  // 响应附带本次提问的用量汇总(检索 + 生成 + 资源简介),便于前端/调用方核对成本与缓存命中
+  node.usage = aggregateUsage(usageEntries);
+  return node;
+}
+
+// 收集所有 volatile（探索模式）节点及其全部后代的 id 集合：
+// 临时分叉的整棵子树都不应进入跨分支检索候选。
+function collectVolatileSubtree(treeNodes) {
+  const out = new Set();
+  const byParent = new Map();
+  for (const n of treeNodes) {
+    if (!byParent.has(n.parent_id)) byParent.set(n.parent_id, []);
+    byParent.get(n.parent_id).push(n.id);
+  }
+  const stack = treeNodes.filter((n) => n.is_volatile).map((n) => n.id);
+  while (stack.length) {
+    const cur = stack.pop();
+    if (out.has(cur)) continue;
+    out.add(cur);
+    for (const kid of byParent.get(cur) || []) stack.push(kid);
+  }
+  return out;
 }
 
 function toMetaEntry(ce) {

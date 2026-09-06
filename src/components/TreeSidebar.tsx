@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Tree, api, downloadText, SearchHit, getSession, notifyUnauthorized } from '../api';
+import { Tree, api, SearchHit } from '../api';
 
 export default function TreeSidebar({
   trees,
@@ -23,12 +23,10 @@ export default function TreeSidebar({
   onOpenApi: () => void;
 }) {
   const exportJson = async (id: string) => {
-    const text = await api.exportTree(id, 'json');
-    downloadText(`${id}.json`, text);
+    await api.exportTree(id, 'json');
   };
   const exportMd = async (id: string) => {
-    const text = await api.exportTree(id, 'md');
-    downloadText(`${id}.md`, text, 'text/markdown');
+    await api.exportTree(id, 'md');
   };
   const importFile = () => {
     const input = document.createElement('input');
@@ -50,7 +48,6 @@ export default function TreeSidebar({
 
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
-  const me = getSession()?.user ?? null;
   useEffect(() => {
     const term = q.trim();
     if (!term) {
@@ -67,10 +64,6 @@ export default function TreeSidebar({
     return () => clearTimeout(timer);
   }, [q]);
 
-  const logout = () => {
-    if (window.confirm('确定退出登录？')) notifyUnauthorized();
-  };
-
   return (
     <aside className="sidebar">
       <div className="sidebar-head">
@@ -82,9 +75,7 @@ export default function TreeSidebar({
       </div>
 
       <div className="sidebar-user">
-        <button className="user-api" onClick={onOpenApi} title="API 配置方案（与账号绑定，随时可配）">⚙ API</button>
-        <span className="user-name" title={me?.username}>{me?.username ?? '未登录'}{me?.is_admin ? '（管理员）' : ''}</span>
-        <button className="user-logout" onClick={logout} title="退出登录">退出</button>
+        <button className="user-api" onClick={onOpenApi} title="API 配置方案，随时可配">⚙ API</button>
       </div>
 
       <div className="search-box">

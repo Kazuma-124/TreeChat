@@ -1,0 +1,16 @@
+appId: com.treechat.app
+productName: TreeChat
+directories:
+  output: release
+  buildResources: build
+files:
+  - package.json
+  - dist/**/*
+  - electron/**/*
+  - "!**/*.map"
+  - "!electron/**/*.js.map"
+asar: true
+win:
+  target:
+    - nsis
+  artifactName: TreeChat-${version}-setup.${ext}

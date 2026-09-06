@@ -1,23 +1,16 @@
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import { getActiveConfig } from './apiConfig.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SYSTEM_PROMPT = fs.readFileSync(
-  path.join(__dirname, '..', 'prompts', 'generate.txt'),
-  'utf-8'
-);
+import { combineUsage } from './usageLogger.js';
+import { GENERATE_PROMPT as SYSTEM_PROMPT } from './prompts.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 读取当前启用的 API 方案（完全来自用户在 UI 中配置并启用的方案）。
-// 无任何方案且未开 MOCK_LLM 时抛错，引导用户去「⚙ API」配置；MOCK_LLM=1 可作离线调试开关。
-function resolveConfig(model, userId) {
-  const cfg = getActiveConfig(userId);
-  const mock = (cfg && cfg.is_mock === 1) || process.env.MOCK_LLM === '1' || process.env.MOCK_LLM === 'true';
+// 无任何方案时抛错，引导用户去「⚙ API」配置；方案自身的 is_mock=1 进入离线模拟模式。
+function resolveConfig(model) {
+  const cfg = getActiveConfig();
+  const mock = cfg && cfg.is_mock === 1;
   if (!cfg && !mock) {
-    throw new Error('尚未配置 API 方案：请在「⚙ API」中添加并启用一个方案，或设置 MOCK_LLM=1 进入离线模式。');
+    throw new Error('尚未配置 API 方案：请在「⚙ API」中添加并启用一个方案（或勾选「模拟模式」）后再发送消息。');
   }
   return {
     baseUrl: cfg ? cfg.base_url : 'https://api.openai.com/v1',
@@ -123,27 +116,10 @@ function buildMessages({ contextGroups, userMessage, systemPrompt = SYSTEM_PROMP
   return messages;
 }
 
-// 非流式：返回 { answer, summary, tags }
-export async function generateAnswer({ contextGroups, userMessage, model, systemPrompt, resources, resourcePlan, userId }) {
-  const cfg = resolveConfig(model, userId);
-  if (cfg.mock) return mockResult({ ...contextGroups, userMessage, model: cfg.model, resources, resourcePlan });
-  const messages = buildMessages({ contextGroups, userMessage, systemPrompt, resources, resourcePlan });
-  const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-    body: JSON.stringify({ model: cfg.model, messages, temperature: 0.7 }),
-  });
-  if (!resp.ok) {
-    const text = await resp.text();
-    throw new Error(`LLM API ${resp.status}: ${text}`);
-  }
-  const data = await resp.json();
-  return parseGenerated(data.choices[0].message.content);
-}
-
-// 流式：每个 token 块通过 onToken 回调吐出（仅正文），最终返回 { answer, summary, tags }。
-export async function generateAnswerStream({ contextGroups, userMessage, model, systemPrompt, resources, resourcePlan, onToken, userId }) {
-  const cfg = resolveConfig(model, userId);
+// 流式：每个 token 块通过 onToken 回调吐出（仅正文），最终返回 { answer, summary, tags, usage, model, latencyMs }。
+// 通过 stream_options.include_usage 让厂商在最后一个 chunk 返回 usage（OpenAI / DeepSeek 均支持）。
+export async function generateAnswerStream({ contextGroups, userMessage, model, systemPrompt, resources, resourcePlan, onToken }) {
+  const cfg = resolveConfig(model);
   if (cfg.mock) {
     const full = mockAnswer({ ...contextGroups, userMessage, model: cfg.model, resources, resourcePlan });
     for (let i = 0; i < full.length; i += 12) {
@@ -154,10 +130,11 @@ export async function generateAnswerStream({ contextGroups, userMessage, model, 
   }
 
   const messages = buildMessages({ contextGroups, userMessage, systemPrompt, resources, resourcePlan });
+  const started = Date.now();
   const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-    body: JSON.stringify({ model: cfg.model, messages, temperature: 0.7, stream: true }),
+    body: JSON.stringify({ model: cfg.model, messages, temperature: 0.7, stream: true, stream_options: { include_usage: true } }),
   });
   if (!resp.ok) {
     const text = await resp.text();
@@ -170,6 +147,7 @@ export async function generateAnswerStream({ contextGroups, userMessage, model, 
   let full = '';
   let emitted = 0;
   let metaStarted = false;
+  let usage = null;
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -183,6 +161,7 @@ export async function generateAnswerStream({ contextGroups, userMessage, model, 
       if (payload === '[DONE]') continue;
       try {
         const json = JSON.parse(payload);
+        if (json.usage) usage = json.usage; // 最后一个 chunk（choices 为空）携带 usage
         const delta = json.choices?.[0]?.delta?.content;
         if (!delta) continue;
         full += delta;
@@ -213,7 +192,12 @@ export async function generateAnswerStream({ contextGroups, userMessage, model, 
   if (!metaStarted && emitted < full.length) {
     onToken(full.slice(emitted));
   }
-  return parseGenerated(full);
+  return {
+    ...parseGenerated(full),
+    usage,
+    model: cfg.model,
+    latencyMs: Date.now() - started,
+  };
 }
 
 function mockAnswer({ direct, cross, userMessage, model, resources, resourcePlan }) {
@@ -258,9 +242,16 @@ const META_PROMPT =
   '[{"description":"用中文一句话简述这份素材的内容","tags":["最多3个中文关键词"]}]\n' +
   '数组长度需与素材数量一致，不要输出多余内容。';
 
-// 用指定配置对一批素材生成「简介 + 标签」，返回与输入顺序对齐的数组。
+// 用指定配置对一批素材生成「简介 + 标签」，返回 { items, usage, model, latencyMs }（items 与输入顺序对齐）。
 async function runMetas(cfg, items) {
-  if (cfg.mock) return items.map(() => ({ description: '［示例资源描述］', tags: ['资源'] }));
+  if (cfg.mock) {
+    return {
+      items: items.map(() => ({ description: '［示例资源描述］', tags: ['资源'] })),
+      usage: null,
+      model: cfg.model,
+      latencyMs: 0,
+    };
+  }
 
   const parts = [{ type: 'text', text: META_PROMPT }];
   for (const r of items) {
@@ -271,6 +262,7 @@ async function runMetas(cfg, items) {
     }
   }
 
+  const started = Date.now();
   try {
     const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: 'POST',
@@ -289,35 +281,45 @@ async function runMetas(cfg, items) {
     const raw = data.choices?.[0]?.message?.content || '[]';
     const arr = JSON.parse(raw.replace(/^[\s\S]*?\[/, '[').replace(/\][\s\S]*$/, ']'));
     if (!Array.isArray(arr)) throw new Error('not array');
-    return items.map((_, i) => {
-      const it = arr[i] || {};
-      return {
-        description: String(it.description || ''),
-        tags: Array.isArray(it.tags) ? it.tags.slice(0, 5).map(String) : [],
-      };
-    });
+    return {
+      items: items.map((_, i) => {
+        const it = arr[i] || {};
+        return {
+          description: String(it.description || ''),
+          tags: Array.isArray(it.tags) ? it.tags.slice(0, 5).map(String) : [],
+        };
+      }),
+      usage: data.usage || null,
+      model: cfg.model,
+      latencyMs: Date.now() - started,
+    };
   } catch (e) {
     console.error('generateResourceMetas failed:', e.message);
-    return items.map(() => ({ description: '', tags: [] }));
+    return {
+      items: items.map(() => ({ description: '', tags: [] })),
+      usage: null,
+      model: cfg.model,
+      latencyMs: Date.now() - started,
+    };
   }
 }
 
 // 为一份或多份资源生成「简介 + 标签」。
 // 图片走视觉/模块模型（若主配置声明并启用了 role=vision 的搭配模型，否则回退主模型）；
-// 文本/代码走主模型。返回与输入顺序对齐的数组，失败项返回空，不阻断主流程。
-export async function generateResourceMetas(resources, model, visionConfig, userId) {
+// 文本/代码走主模型。返回 { metas, usage, latencyMs }（metas 与输入顺序对齐），失败项返回空，不阻断主流程。
+export async function generateResourceMetas(resources, model, visionConfig) {
   const list = resources || [];
-  if (!list.length) return [];
+  if (!list.length) return { metas: [], usage: null, latencyMs: 0 };
 
-  const mainCfg = resolveConfig(model, userId);
+  const mainCfg = resolveConfig(model);
   const visCfg = visionConfig || mainCfg;
 
   const images = list.filter((r) => r.kind === 'image');
   const others = list.filter((r) => r.kind !== 'image');
 
   const [imgOut, otherOut] = await Promise.all([
-    images.length ? runMetas(visCfg, images) : Promise.resolve([]),
-    others.length ? runMetas(mainCfg, others) : Promise.resolve([]),
+    images.length ? runMetas(visCfg, images) : Promise.resolve({ items: [], usage: null, model: null, latencyMs: 0 }),
+    others.length ? runMetas(mainCfg, others) : Promise.resolve({ items: [], usage: null, model: null, latencyMs: 0 }),
   ]);
 
   // 按原始顺序归并结果
@@ -325,7 +327,11 @@ export async function generateResourceMetas(resources, model, visionConfig, user
   let ii = 0;
   let oi = 0;
   for (const r of list) {
-    out.push(r.kind === 'image' ? imgOut[ii++] : otherOut[oi++]);
+    out.push(r.kind === 'image' ? imgOut.items[ii++] : otherOut.items[oi++]);
   }
-  return out;
+  return {
+    metas: out,
+    usage: combineUsage(imgOut.usage, otherOut.usage),
+    latencyMs: (imgOut.latencyMs || 0) + (otherOut.latencyMs || 0),
+  };
 }

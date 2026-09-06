@@ -6,13 +6,18 @@ import path from 'path';
 // API Key 静态加密（AES-256-GCM）。
 // - 写入 DB 前 encrypt()，读取/调用前 decrypt()。
 // - 密文带 `enc:v1:` 前缀，便于与历史明文区分、做迁移。
-// - 主密钥优先级：环境变量 TREECHAT_MASTER_KEY > server/.masterkey（自动生成，gitignore）> 兜底常量。
+// - 主密钥优先级：环境变量 TREECHAT_MASTER_KEY > <数据目录>/.masterkey（自动生成，gitignore）> 兜底常量。
 //   主密钥本身永入 DB，因此拿到数据库文件也无法还原明文 Key。
 
 const PREFIX = 'enc:v1:';
 const ALGO = 'aes-256-gcm';
 const IV_LEN = 12;
-const KEY_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.masterkey');
+// 主进程启动时把 TREECHAT_MASTER_KEY_DIR 指向 app.getPath('userData')，
+// 避免在 service 层直接依赖 electron。
+const KEY_PATH = path.join(
+  process.env.TREECHAT_MASTER_KEY_DIR || path.dirname(fileURLToPath(import.meta.url)),
+  '.masterkey'
+);
 
 function normalizeKey(raw) {
   // AES-256 需要 32 字节，从任意长度的原始串确定性派生。

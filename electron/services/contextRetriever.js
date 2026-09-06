@@ -1,13 +1,5 @@
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import { getActiveConfig } from './apiConfig.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const RETRIEVE_PROMPT = fs.readFileSync(
-  path.join(__dirname, '..', 'prompts', 'retrieve.txt'),
-  'utf-8'
-);
+import { RETRIEVE_PROMPT } from './prompts.js';
 
 function tokenize(s) {
   return (s || '')
@@ -59,14 +51,14 @@ function resMetaToText(m) {
 //   - resources：当前轮已附带的资源（含模型生成的 description）
 // 输出结构化计划：
 //   { context_intent, selectedIds, nodePlan, resourcePlan, reasoning }
-export async function retrieveContext({ userMessage, ancestorMeta = [], metadataIndex = [], resources = [], userId }) {
-  const cfg = getActiveConfig(userId);
-  const mock = (cfg && cfg.is_mock === 1) || process.env.MOCK_LLM === '1' || process.env.MOCK_LLM === 'true';
+export async function retrieveContext({ userMessage, ancestorMeta = [], metadataIndex = [], resources = [] }) {
+  const cfg = getActiveConfig();
+  const mock = cfg && cfg.is_mock === 1;
   if (!cfg && !mock) {
-    throw new Error('尚未配置 API 方案：请在「⚙ API」中添加并启用一个方案，或设置 MOCK_LLM=1 进入离线模式。');
+    throw new Error('尚未配置 API 方案：请在「⚙ API」中添加并启用一个方案（或勾选「模拟模式」）后再发送消息。');
   }
   if (mock) {
-    return defaultPlan(resources, ancestorMeta);
+    return { ...defaultPlan(resources, ancestorMeta), usage: null, model: cfg?.model || null, latencyMs: 0 };
   }
 
   // 元数据过大时预筛，控制发给 LLM 的 token（祖先恒保留在 ancestorMeta 中单独呈现）
@@ -105,6 +97,7 @@ export async function retrieveContext({ userMessage, ancestorMeta = [], metadata
     `【当前轮附带资源（决定 current_resource_plan）】\n${resList}\n\n` +
     `【用户手写提问】${userMessage}`;
 
+  const started = Date.now();
   const resp = await fetch(`${cfg.base_url || 'https://api.openai.com/v1'}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -126,7 +119,12 @@ export async function retrieveContext({ userMessage, ancestorMeta = [], metadata
   }
   const data = await resp.json();
   const raw = data.choices[0].message.content;
-  return parseRetrieval(raw, resources, ancestorMeta);
+  return {
+    ...parseRetrieval(raw, resources, ancestorMeta),
+    usage: data.usage || null,
+    model: cfg.model || null,
+    latencyMs: Date.now() - started,
+  };
 }
 
 // 祖先排除已移到本地（发送前删去路径元数据），这里不再过滤，仅解析结构化计划。
