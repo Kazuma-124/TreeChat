@@ -1,0 +1,43 @@
+.markdown { font-size: 13px; line-height: 1.65; color: #4a4f58; word-break: break-word; }
+.markdown > *:first-child { margin-top: 0; }
+.markdown > *:last-child { margin-bottom: 0; }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 { margin: 14px 0 6px; color: #1f2329; font-weight: 600;
+  line-height: 1.35; }
+.markdown h1 { font-size: 18px; }
+.markdown h2 { font-size: 16px; }
+.markdown h3 { font-size: 15px; }
+.markdown h4, .markdown h5, .markdown h6 { font-size: 14px; }
+/* 仅段落和列表项保留软换行，容器 pre-wrap 会产生额外空行。 */
+.markdown p, .markdown li { white-space: pre-wrap; }
+.markdown p { margin: 0 0 8px; }
+.markdown ul, .markdown ol { margin: 0 0 8px; padding-left: 22px; }
+.markdown li, .markdown li > ul, .markdown li > ol { margin: 2px 0; }
+.markdown blockquote { margin: 8px 0; padding: 2px 12px; border-left: 3px solid #d4d7dd; background: #fafbfc; color: #6b7078; }
+.markdown hr { margin: 12px 0; border: none; border-top: 1px solid #e2e4e8; }
+.markdown code:not(.hljs), .md-codelang, .md-codeblock pre code { font-family: ui-monospace, SFMono-Regular, Consolas, 'Courier New', monospace; }
+.markdown code:not(.hljs) { background: #eef2f7; border-radius: 4px; padding: 1px 4px; font-size: 12px; }
+.markdown a { color: #3d84ff; text-decoration: none; }
+.markdown a:hover { text-decoration: underline; }
+.markdown img { max-width: 100%; border-radius: 6px; }
+.md-table-wrap { overflow-x: auto; margin: 8px 0; }
+.markdown table { border-collapse: collapse; font-size: 12.5px; }
+.markdown th, .markdown td { border: 1px solid #e2e4e8; padding: 4px 9px; text-align: left; }
+.markdown th { background: #f5f6f8; color: #1f2329; font-weight: 600; }
+.markdown tbody tr:nth-child(even) { background: #fafbfc; }
+.markdown input[type='checkbox'] { margin-right: 4px; }
+.md-codeblock { margin: 8px 0; border: 1px solid #21262d; border-radius: 8px; overflow: hidden; background: #0d1117; }
+.md-codebar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 10px; background: #161b22; color: #8b949e;
+  font-size: 11px; }
+.md-codelang { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-copy { flex: none; padding: 1px 8px; background: #21262d; border: 1px solid #30363d; border-radius: 6px; color: #c9d1d9; font-size: 11px; }
+.md-copy:hover:not(:disabled) { background: #30363d; }
+.md-copy:disabled { opacity: 0.6; cursor: default; }
+.md-codeblock pre { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; }
+.md-codeblock pre code { background: transparent; padding: 0; font-size: 12.5px; line-height: 1.55; color: #c9d1d9; }
+.markdown.compact { font-size: 12px; }
+.markdown.compact .md-codeblock { margin: 4px 0; }
+.markdown.compact .md-codeblock pre { padding: 6px 8px; }
+.markdown.compact .md-codeblock pre code { font-size: 11.5px; }
+.markdown.compact h1 { font-size: 15px; }
+.markdown.compact h2 { font-size: 14px; }
+.markdown.compact h3, .markdown.compact h4, .markdown.compact h5, .markdown.compact h6 { font-size: 13px; }

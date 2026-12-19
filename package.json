@@ -3,10 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "main": "electron/main.js",
+  "main": "dist-electron/electron/main.js",
   "scripts": {
-    "dev": "concurrently -k -n vite,electron \"vite\" \"wait-on tcp:5173 && electron .\"",
-    "build": "vite build",
+    "electron:compile": "tsc -p tsconfig.electron.json",
+    "dev": "concurrently -k -n vite,electron \"vite\" \"wait-on tcp:5173 && npm run electron:compile && node scripts/run-electron.mjs\"",
+    "dev:win": "concurrently -k -n vite,electron \"vite\" \"wait-on tcp:5173 && npm run electron:compile && start \\\"TreeChat\\\" /wait cmd /c node scripts/run-electron.mjs\"",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "build": "npm run electron:compile && vite build",
     "dist": "npm run build && electron-builder --config electron-builder.yml"
   },
   "dependencies": {
@@ -18,6 +21,7 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@types/node": "^24.19.2",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",

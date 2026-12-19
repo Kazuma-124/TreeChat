@@ -6,9 +6,8 @@ directories:
 files:
   - package.json
   - dist/**/*
-  - electron/**/*
+  - dist-electron/**/*
   - "!**/*.map"
-  - "!electron/**/*.js.map"
 asar: true
 win:
   target:
