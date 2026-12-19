@@ -24,3 +24,4 @@ release/
 _d_tree.json
 _d_*.json
 _t_*.json
+.workbuddy/
