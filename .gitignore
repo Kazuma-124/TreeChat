@@ -1,27 +1,27 @@
-# 依赖
+.DS_Store
 node_modules/
+/build
+/.svelte-kit
+/package
+.env
+.env.*
+!.env.example
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
 
-# 本地数据库（SQLite，落在应用数据目录，勿提交）
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/schemas
+
+# Local databases and keys
 *.db
 *.db-shm
 *.db-wal
-
-# 密钥 / 本地配置
-.env
 *.masterkey
 
-# 构建产物
-dist/
-dist-electron/
-release/
-
-# 日志与系统文件
+# Logs
 *.log
-.DS_Store
 
-# 工具 / 临时导出残留
+# Local tool leftovers
 .claude/
-_d_tree.json
-_d_*.json
-_t_*.json
 .workbuddy/

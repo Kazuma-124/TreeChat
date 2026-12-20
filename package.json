@@ -1,35 +1,31 @@
 {
-  "name": "tree-chat",
-  "version": "1.0.0",
-  "private": true,
+  "name": "treechat",
+  "version": "0.1.0",
+  "description": "用户管理上下文的本地对话应用",
   "type": "module",
-  "main": "dist-electron/electron/main.js",
   "scripts": {
-    "electron:compile": "tsc -p tsconfig.electron.json",
-    "dev": "concurrently -k -n vite,electron \"vite\" \"wait-on tcp:5173 && npm run electron:compile && node scripts/run-electron.mjs\"",
-    "dev:win": "concurrently -k -n vite,electron \"vite\" \"wait-on tcp:5173 && npm run electron:compile && start \\\"TreeChat\\\" /wait cmd /c node scripts/run-electron.mjs\"",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
-    "build": "npm run electron:compile && vite build",
-    "dist": "npm run build && electron-builder --config electron-builder.yml"
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "prepare": "svelte-kit sync || echo ''",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+    "tauri": "tauri"
   },
+  "license": "MIT",
   "dependencies": {
-    "highlight.js": "^11.12.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-markdown": "^10.1.0",
-    "rehype-highlight": "^7.0.2",
-    "remark-gfm": "^4.0.1"
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-opener": "^2"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
-    "@types/react": "^18.3.3",
-    "@types/react-dom": "^18.3.0",
-    "@vitejs/plugin-react": "^4.3.1",
-    "concurrently": "^10.0.4",
-    "electron": "^44.2.0",
-    "electron-builder": "^26.15.3",
-    "typescript": "^5.5.3",
-    "vite": "^5.3.4",
-    "wait-on": "^9.1.0"
+    "@sveltejs/adapter-static": "^3.0.10",
+    "@sveltejs/kit": "^2.65.1",
+    "@sveltejs/vite-plugin-svelte": "^7.1.2",
+    "@tauri-apps/cli": "^2",
+    "svelte": "^5.56.3",
+    "svelte-check": "^4.6.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.0.16"
   }
 }
